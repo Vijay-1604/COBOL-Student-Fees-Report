@@ -1,0 +1,196 @@
+>>SOURCE FORMAT IS FREE
+*> ---------------------------------------------------------------
+*> STUDFEES - Student Fee Payment Update and Report
+*>
+*> 1. Applies the Student Payments file (StudPay.dat, sorted on
+*>    Student-Number) to the indexed Student Master File: READ by
+*>    key, ADD the payment to Amount-Paid, REWRITE.
+*> 2. Produces the OUTSTANDING FEES REPORT (Fees.rpt) in ascending
+*>    Student-Name order using the alternate key (START, then
+*>    READ NEXT RECORD). Only students whose Amount-Paid is less
+*>    than Fees-Owed are shown, followed by the total outstanding.
+*> ---------------------------------------------------------------
+IDENTIFICATION DIVISION.
+PROGRAM-ID. STUDFEES.
+
+ENVIRONMENT DIVISION.
+INPUT-OUTPUT SECTION.
+FILE-CONTROL.
+    SELECT STUDENT-MASTER ASSIGN TO "data/StudMast.dat"
+        ORGANIZATION IS INDEXED
+        ACCESS MODE IS DYNAMIC
+        RECORD KEY IS SM-STUDENT-NO
+        ALTERNATE RECORD KEY IS SM-STUDENT-NAME WITH DUPLICATES
+        FILE STATUS IS WS-MASTER-STATUS.
+    SELECT PAYMENT-FILE ASSIGN TO "data/StudPay.dat"
+        ORGANIZATION IS LINE SEQUENTIAL.
+    SELECT REPORT-FILE ASSIGN TO "Fees.rpt"
+        ORGANIZATION IS LINE SEQUENTIAL.
+
+DATA DIVISION.
+FILE SECTION.
+FD STUDENT-MASTER.
+01 MASTER-REC.
+   05 SM-STUDENT-NO     PIC 9(7).
+   05 SM-STUDENT-NAME   PIC X(30).
+   05 SM-GENDER         PIC X.
+   05 SM-COURSE-CODE    PIC X(4).
+   05 SM-FEES-OWED      PIC 9(4).
+   05 SM-AMOUNT-PAID    PIC 9(4)V99.
+
+FD PAYMENT-FILE.
+01 PAYMENT-REC.
+   05 PY-STUDENT-NO     PIC 9(7).
+   05 PY-PAYMENT        PIC 9(4)V99.
+
+FD REPORT-FILE.
+01 PRINT-LINE           PIC X(90).
+
+WORKING-STORAGE SECTION.
+01 WS-MASTER-STATUS     PIC XX.
+
+01 WS-FLAGS.
+   05 WS-PAYMENT-EOF    PIC X VALUE "N".
+      88 NO-MORE-PAYMENTS VALUE "Y".
+   05 WS-MASTER-EOF     PIC X VALUE "N".
+      88 NO-MORE-MASTER VALUE "Y".
+
+01 WS-WORK.
+   05 WS-OUTSTANDING    PIC 9(4)V99.
+   05 WS-TOTAL-OWED     PIC 9(7)V99 VALUE ZERO.
+
+01 WS-COUNTERS.
+   05 WS-PAYMENTS-APPLIED  PIC 9(5) VALUE ZERO.
+   05 WS-PAYMENTS-REJECTED PIC 9(5) VALUE ZERO.
+   05 WS-STUDENTS-OWING    PIC 9(5) VALUE ZERO.
+
+*> ---- report layouts (positions follow the print layout chart) ----
+01 TITLE-LINE.
+   05 FILLER            PIC X(23) VALUE SPACES.
+   05 FILLER            PIC X(23) VALUE "OUTSTANDING FEES REPORT".
+
+01 TITLE-UNDERLINE.
+   05 FILLER            PIC X(23) VALUE SPACES.
+   05 FILLER            PIC X(23) VALUE ALL "-".
+
+01 COLUMN-HEADINGS.
+   05 FILLER            PIC X(31) VALUE "STUDENT NAME".
+   05 FILLER            PIC X(13) VALUE "STUDENT NO.".
+   05 FILLER            PIC X(9)  VALUE "FEES".
+   05 FILLER            PIC X(13) VALUE "AMT PAID".
+   05 FILLER            PIC X(11) VALUE "AMT OUTSTND".
+
+01 DETAIL-LINE.
+   05 DL-STUDENT-NAME   PIC X(30).
+   05 FILLER            PIC X(2)  VALUE SPACES.
+   05 DL-STUDENT-NO     PIC 9(7).
+   05 FILLER            PIC X(5)  VALUE SPACES.
+   05 DL-FEES-OWED      PIC $$,$$9.
+   05 FILLER            PIC X(3)  VALUE SPACES.
+   05 DL-AMOUNT-PAID    PIC $$,$$9.99.
+   05 FILLER            PIC X(4)  VALUE SPACES.
+   05 DL-OUTSTANDING    PIC $$,$$9.99.
+
+01 TOTAL-LINE.
+   05 FILLER            PIC X(41) VALUE SPACES.
+   05 FILLER            PIC X(20) VALUE "TOTAL OUTSTANDING = ".
+   05 FILLER            PIC X(2)  VALUE SPACES.
+   05 TL-TOTAL          PIC $$,$$$,$$9.99.
+
+PROCEDURE DIVISION.
+MAIN-PARA.
+    OPEN I-O   STUDENT-MASTER
+         INPUT PAYMENT-FILE
+         OUTPUT REPORT-FILE
+
+    PERFORM APPLY-PAYMENTS
+    PERFORM WRITE-HEADINGS
+    PERFORM PRODUCE-REPORT
+    PERFORM WRITE-TOTAL
+
+    CLOSE STUDENT-MASTER PAYMENT-FILE REPORT-FILE
+
+    DISPLAY "STUDFEES complete."
+    DISPLAY "  Payments applied  : " WS-PAYMENTS-APPLIED
+    DISPLAY "  Payments rejected : " WS-PAYMENTS-REJECTED
+    DISPLAY "  Students owing    : " WS-STUDENTS-OWING
+    DISPLAY "  Report written to Fees.rpt"
+    STOP RUN.
+
+*> ---------------------------------------------------------------
+*> Step 1: apply each payment to the master record
+*> ---------------------------------------------------------------
+APPLY-PAYMENTS.
+    PERFORM UNTIL NO-MORE-PAYMENTS
+        READ PAYMENT-FILE
+            AT END SET NO-MORE-PAYMENTS TO TRUE
+            NOT AT END PERFORM APPLY-ONE-PAYMENT
+        END-READ
+    END-PERFORM.
+
+APPLY-ONE-PAYMENT.
+    MOVE PY-STUDENT-NO TO SM-STUDENT-NO
+    READ STUDENT-MASTER KEY IS SM-STUDENT-NO
+        INVALID KEY
+            ADD 1 TO WS-PAYMENTS-REJECTED
+            DISPLAY "REJECTED PAYMENT - NO SUCH STUDENT: "
+                    PY-STUDENT-NO
+        NOT INVALID KEY
+            ADD PY-PAYMENT TO SM-AMOUNT-PAID
+            REWRITE MASTER-REC
+                INVALID KEY
+                    DISPLAY "REWRITE failed for " SM-STUDENT-NO
+                            " status " WS-MASTER-STATUS
+                NOT INVALID KEY
+                    ADD 1 TO WS-PAYMENTS-APPLIED
+            END-REWRITE
+    END-READ.
+
+*> ---------------------------------------------------------------
+*> Step 2: walk the master in Student-Name order (alternate key)
+*> ---------------------------------------------------------------
+PRODUCE-REPORT.
+    MOVE LOW-VALUES TO SM-STUDENT-NAME
+    START STUDENT-MASTER KEY IS NOT LESS THAN SM-STUDENT-NAME
+        INVALID KEY SET NO-MORE-MASTER TO TRUE
+    END-START
+
+    PERFORM UNTIL NO-MORE-MASTER
+        READ STUDENT-MASTER NEXT RECORD
+            AT END SET NO-MORE-MASTER TO TRUE
+            NOT AT END PERFORM CHECK-STUDENT
+        END-READ
+    END-PERFORM.
+
+CHECK-STUDENT.
+    IF SM-AMOUNT-PAID < SM-FEES-OWED
+        SUBTRACT SM-AMOUNT-PAID FROM SM-FEES-OWED
+            GIVING WS-OUTSTANDING
+        PERFORM WRITE-DETAIL
+    END-IF.
+
+WRITE-DETAIL.
+    MOVE SM-STUDENT-NAME TO DL-STUDENT-NAME
+    MOVE SM-STUDENT-NO   TO DL-STUDENT-NO
+    MOVE SM-FEES-OWED    TO DL-FEES-OWED
+    MOVE SM-AMOUNT-PAID  TO DL-AMOUNT-PAID
+    MOVE WS-OUTSTANDING  TO DL-OUTSTANDING
+    WRITE PRINT-LINE FROM DETAIL-LINE
+
+    ADD 1              TO WS-STUDENTS-OWING
+    ADD WS-OUTSTANDING TO WS-TOTAL-OWED.
+
+WRITE-HEADINGS.
+    WRITE PRINT-LINE FROM TITLE-LINE
+    WRITE PRINT-LINE FROM TITLE-UNDERLINE
+    MOVE SPACES TO PRINT-LINE
+    WRITE PRINT-LINE
+    WRITE PRINT-LINE FROM COLUMN-HEADINGS
+    MOVE SPACES TO PRINT-LINE
+    WRITE PRINT-LINE.
+
+WRITE-TOTAL.
+    MOVE SPACES TO PRINT-LINE
+    WRITE PRINT-LINE
+    MOVE WS-TOTAL-OWED TO TL-TOTAL
+    WRITE PRINT-LINE FROM TOTAL-LINE.

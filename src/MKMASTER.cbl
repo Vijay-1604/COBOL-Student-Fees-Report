@@ -1,0 +1,76 @@
+>>SOURCE FORMAT IS FREE
+*> ---------------------------------------------------------------
+*> MKMASTER - builds the indexed Student Master File (StudMast.dat)
+*>            from the sequential file StudIn.dat.
+*>            Primary key: Student-Number
+*>            Alternate key (duplicates allowed): Student-Name
+*> Run this once before STUDFEES.
+*> ---------------------------------------------------------------
+IDENTIFICATION DIVISION.
+PROGRAM-ID. MKMASTER.
+
+ENVIRONMENT DIVISION.
+INPUT-OUTPUT SECTION.
+FILE-CONTROL.
+    SELECT STUDENT-SEQ-FILE ASSIGN TO "data/StudIn.dat"
+        ORGANIZATION IS LINE SEQUENTIAL.
+    SELECT STUDENT-MASTER ASSIGN TO "data/StudMast.dat"
+        ORGANIZATION IS INDEXED
+        ACCESS MODE IS DYNAMIC
+        RECORD KEY IS SM-STUDENT-NO
+        ALTERNATE RECORD KEY IS SM-STUDENT-NAME WITH DUPLICATES
+        FILE STATUS IS WS-MASTER-STATUS.
+
+DATA DIVISION.
+FILE SECTION.
+FD STUDENT-SEQ-FILE.
+01 SEQ-REC.
+   05 SQ-STUDENT-NO     PIC 9(7).
+   05 SQ-STUDENT-NAME   PIC X(30).
+   05 SQ-GENDER         PIC X.
+   05 SQ-COURSE-CODE    PIC X(4).
+   05 SQ-FEES-OWED      PIC 9(4).
+   05 SQ-AMOUNT-PAID    PIC 9(4)V99.
+
+FD STUDENT-MASTER.
+01 MASTER-REC.
+   05 SM-STUDENT-NO     PIC 9(7).
+   05 SM-STUDENT-NAME   PIC X(30).
+   05 SM-GENDER         PIC X.
+   05 SM-COURSE-CODE    PIC X(4).
+   05 SM-FEES-OWED      PIC 9(4).
+   05 SM-AMOUNT-PAID    PIC 9(4)V99.
+
+WORKING-STORAGE SECTION.
+01 WS-MASTER-STATUS     PIC XX.
+01 WS-EOF-FLAG          PIC X VALUE "N".
+   88 END-OF-INPUT      VALUE "Y".
+01 WS-LOADED            PIC 9(5) VALUE ZERO.
+01 WS-REJECTED          PIC 9(5) VALUE ZERO.
+
+PROCEDURE DIVISION.
+MAIN-PARA.
+    OPEN INPUT STUDENT-SEQ-FILE
+         OUTPUT STUDENT-MASTER
+
+    PERFORM UNTIL END-OF-INPUT
+        READ STUDENT-SEQ-FILE
+            AT END SET END-OF-INPUT TO TRUE
+            NOT AT END PERFORM LOAD-RECORD
+        END-READ
+    END-PERFORM
+
+    CLOSE STUDENT-SEQ-FILE STUDENT-MASTER
+    DISPLAY "MKMASTER: " WS-LOADED " records loaded, "
+            WS-REJECTED " rejected."
+    STOP RUN.
+
+LOAD-RECORD.
+    MOVE SEQ-REC TO MASTER-REC
+    WRITE MASTER-REC
+        INVALID KEY
+            ADD 1 TO WS-REJECTED
+            DISPLAY "  Rejected (duplicate key): " SQ-STUDENT-NO
+        NOT INVALID KEY
+            ADD 1 TO WS-LOADED
+    END-WRITE.
